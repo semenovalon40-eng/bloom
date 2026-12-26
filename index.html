@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>для тебя</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #050507; overflow: hidden; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const word = 'для тебя';
+const codeLines = [
+  'def petal(layer, i, u, v, bloom):',
+  '    phi = 2 * math.pi * i / k + layer * 0.07',
+  '    tilt = mix(0.06, 0.30 + layer * 0.21, ease(bloom))',
+  '    return rotate(phi, along + length, a)',
+  'def shade(normal, light=(-0.45, -0.70, 0.55)):',
+  '    return 0.10 + 0.78 * diffuse + rim'
+];
+
+let particles = [];
+function resize() {
+  canvas.width = innerWidth * devicePixelRatio;
+  canvas.height = innerHeight * devicePixelRatio;
+  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+}
+addEventListener('resize', resize);
+resize();
+
+function initParticles() {
+  particles = [];
+  const cx = innerWidth / 2, cy = innerHeight * 0.42;
+  const count = 900;
+  for (let i = 0; i < count; i++) {
+    const t = i / count;
+    const angle = i * 2.39996;
+    const r = Math.sqrt(t) * Math.min(innerWidth, innerHeight) * 0.26;
+    particles.push({
+      tx: cx + Math.cos(angle) * r,
+      ty: cy + Math.sin(angle) * r * 0.85,
+      x: cx + (Math.random() - 0.5) * 40,
+      y: cy + (Math.random() - 0.5) * 40,
+      vx: (Math.random() - 0.5) * 1.6,
+      vy: (Math.random() - 0.5) * 1.6 - 0.4,
+      ch: word[i % word.length],
+      hue: 325 + (t * 25)
+    });
+  }
+}
+initParticles();
+
+let start = performance.now();
+function frame(now) {
+  const t = ((now - start) / 1000) % 14;
+  ctx.fillStyle = 'rgba(5, 5, 7, 0.28)';
+  ctx.fillRect(0, 0, innerWidth, innerHeight);
+
+  const bloom = Math.min(1, t / 6);
+  const dissolve = t > 9.5 ? (t - 9.5) / 3.5 : 0;
+
+  ctx.font = '600 12px monospace';
+  for (const p of particles) {
+    const gx = p.tx + (p.tx - innerWidth / 2) * (bloom - 0.6) * 0.25;
+    const gy = p.ty + (p.ty - innerHeight * 0.42) * (bloom - 0.6) * 0.25;
+    if (dissolve <= 0) {
+      p.x += (gx - p.x) * 0.06;
+      p.y += (gy - p.y) * 0.06;
+    } else {
+      p.x += p.vx * (1 + dissolve * 2.5);
+      p.y += p.vy * (1 + dissolve * 2.5);
+    }
+    const alpha = Math.max(0, (1 - dissolve) * 0.9);
+    ctx.fillStyle = `hsla(${p.hue}, 85%, 65%, ${alpha})`;
+    ctx.fillText(p.ch, p.x, p.y);
+  }
+
+  // Нижнее окно с кодом
+  const boxW = Math.min(innerWidth - 32, 520), boxH = 140;
+  const bx = (innerWidth - boxW) / 2, by = innerHeight - boxH - 24;
+  ctx.fillStyle = '#14151a';
+  ctx.fillRect(bx, by, boxW, boxH);
+  ctx.fillStyle = '#8b90a0';
+  ctx.fillText('bloom.py — main()', bx + 16, by + 22);
+  codeLines.forEach((line, idx) => {
+    const y = by + 46 + idx * 16 - ((t * 10) % 24);
+    if (y > by + 28 && y < by + boxH - 8) {
+      ctx.fillStyle = idx % 2 ? '#e06c9f' : '#c7ccd8';
+      ctx.fillText(line, bx + 16, y);
+    }
+  });
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
