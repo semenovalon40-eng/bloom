@@ -2,10 +2,17 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <title>для тебя</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #050507; overflow: hidden; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: #050507;
+      overflow: hidden;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
     canvas { display: block; width: 100%; height: 100%; }
   </style>
 </head>
@@ -14,7 +21,8 @@
 <script>
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d');
-const word = 'для тебя';
+
+const phrase = 'для тебя';
 const codeLines = [
   'def petal(layer, i, u, v, bloom):',
   '    phi = 2 * math.pi * i / k + layer * 0.07',
@@ -24,80 +32,210 @@ const codeLines = [
   '    return 0.10 + 0.78 * diffuse + rim'
 ];
 
-let particles = [];
+let W = 0, H = 0, dpr = 1;
 function resize() {
-  canvas.width = innerWidth * devicePixelRatio;
-  canvas.height = innerHeight * devicePixelRatio;
-  ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
-addEventListener('resize', resize);
+window.addEventListener('resize', resize);
 resize();
 
-function initParticles() {
-  particles = [];
-  const cx = innerWidth / 2, cy = innerHeight * 0.42;
-  const count = 900;
-  for (let i = 0; i < count; i++) {
-    const t = i / count;
-    const angle = i * 2.39996;
-    const r = Math.sqrt(t) * Math.min(innerWidth, innerHeight) * 0.26;
-    particles.push({
-      tx: cx + Math.cos(angle) * r,
-      ty: cy + Math.sin(angle) * r * 0.85,
-      x: cx + (Math.random() - 0.5) * 40,
-      y: cy + (Math.random() - 0.5) * 40,
-      vx: (Math.random() - 0.5) * 1.6,
-      vy: (Math.random() - 0.5) * 1.6 - 0.4,
-      ch: word[i % word.length],
-      hue: 325 + (t * 25)
-    });
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function norm3(x, y, z) {
+  const l = Math.hypot(x, y, z) || 1;
+  return [x / l, y / l, z / l];
+}
+
+function rotY(x, y, z, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [x * c + z * s, y, -x * s + z * c];
+}
+
+function rotX(x, y, z, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [x, y * c - z * s, y * s + z * c];
+}
+
+// Строим точки поверхности розы (лепестки по золотому углу + чашелистики/стебель)
+const points = [];
+let idx = 0;
+
+// 1. Лепестки розы: 7 концентрических колец
+const layers = 7;
+for (let l = 0; l < layers; l++) {
+  const lt = l / (layers - 1);
+  const petalsInLayer = Math.round(5 + l * 2.2);
+  const uSteps = 10;
+  const vSteps = 9;
+  const baseAngle = l * 2.3999632;
+
+  for (let p = 0; p < petalsInLayer; p++) {
+    const phi0 = baseAngle + (p * Math.PI * 2) / petalsInLayer;
+    for (let iu = 0; iu < uSteps; iu++) {
+      const u = iu / (uSteps - 1); // 0..1 от основания к краю
+      for (let iv = 0; iv < vSteps; iv++) {
+        const v = (iv / (vSteps - 1)) * 2 - 1; // -1..1 ширина лепестка
+        const widthProfile = Math.sin(Math.PI * Math.pow(u, 0.72)) * (0.35 + 0.65 * lt);
+        const cup = Math.pow(Math.abs(v), 1.65) * 0.28;
+        const radius = (0.14 + lt * 0.86) * (0.25 + 0.75 * u) + v * widthProfile * 0.42;
+        const theta = phi0 + v * (0.48 - lt * 0.14);
+
+        const lx = Math.cos(theta) * radius;
+        const lz = Math.sin(theta) * radius;
+        // Чашеобразный подъём краёв и лёгкий загиб наружу
+        const ly = -0.58 + u * (0.72 + lt * 0.26) - cup * (0.5 + lt * 0.7) - Math.pow(u, 2.2) * 0.18 * lt;
+
+        const [nx, ny, nz] = norm3(lx * 1.15, ly + 0.35, lz * 1.15);
+        points.push({
+          kind: 'petal',
+          x: lx, y: ly, z: lz,
+          nx, ny, nz,
+          layer: lt,
+          ch: phrase[idx % phrase.length],
+          seed: (idx * 9301 + 49297) % 233280 / 233280,
+          dx: (Math.random() - 0.5) * 2.4,
+          dy: -Math.random() * 1.6 - 0.4,
+          dz: (Math.random() - 0.5) * 2.4
+        });
+        idx++;
+      }
+    }
   }
 }
-initParticles();
 
-let start = performance.now();
-function frame(now) {
-  const t = ((now - start) / 1000) % 14;
-  ctx.fillStyle = 'rgba(5, 5, 7, 0.28)';
-  ctx.fillRect(0, 0, innerWidth, innerHeight);
+// 2. Стебель и чашелистики
+for (let i = 0; i < 160; i++) {
+  const t = i / 159;
+  const a = i * 2.39996;
+  const r = i < 48 ? 0.18 + (1 - t) * 0.45 : 0.045;
+  const y = i < 48 ? 0.25 + (i / 48) * 0.32 : 0.45 + ((i - 48) / 112) * 1.25;
+  const x = Math.cos(a) * r * (i < 48 ? 1 : 0.35);
+  const z = Math.sin(a) * r * (i < 48 ? 1 : 0.35);
+  points.push({
+    kind: 'stem',
+    x, y, z,
+    nx: x, ny: -0.2, nz: z,
+    layer: 0.2,
+    ch: i % 2 === 0 ? '*' : '+',
+    seed: (i * 17) % 100 / 100,
+    dx: (Math.random() - 0.5) * 1.4,
+    dy: Math.random() * 1.2,
+    dz: (Math.random() - 0.5) * 1.4
+  });
+}
 
-  const bloom = Math.min(1, t / 6);
-  const dissolve = t > 9.5 ? (t - 9.5) / 3.5 : 0;
+const t0 = performance.now();
+function render(now) {
+  const elapsed = ((now - t0) / 1000) % 16;
+  const bloom = smoothstep(0.2, 6.5, elapsed);
+  const dissolve = smoothstep(11.2, 15.2, elapsed);
 
-  ctx.font = '600 12px monospace';
-  for (const p of particles) {
-    const gx = p.tx + (p.tx - innerWidth / 2) * (bloom - 0.6) * 0.25;
-    const gy = p.ty + (p.ty - innerHeight * 0.42) * (bloom - 0.6) * 0.25;
-    if (dissolve <= 0) {
-      p.x += (gx - p.x) * 0.06;
-      p.y += (gy - p.y) * 0.06;
-    } else {
-      p.x += p.vx * (1 + dissolve * 2.5);
-      p.y += p.vy * (1 + dissolve * 2.5);
+  ctx.fillStyle = 'rgba(5, 5, 7, 0.34)';
+  ctx.fillRect(0, 0, W, H);
+
+  const boxH = Math.min(155, Math.max(115, H * 0.21));
+  const roseCenterY = (H - boxH) * 0.47;
+  const roseCenterX = W * 0.5;
+  const scale = Math.min(W * 0.42, (H - boxH) * 0.34);
+
+  const yaw = elapsed * 0.48;
+  const pitch = -0.34 + Math.sin(elapsed * 0.35) * 0.08;
+  const [lx, ly, lz] = norm3(-0.45, -0.70, 0.55);
+
+  const projected = [];
+  for (const p of points) {
+    const layerBloom = smoothstep(p.layer * 0.45, p.layer * 0.45 + 0.55, bloom);
+    const openScale = 0.28 + 0.72 * layerBloom;
+
+    let x = p.x * openScale;
+    let y = p.y * (0.45 + 0.55 * layerBloom);
+    let z = p.z * openScale;
+
+    if (dissolve > 0) {
+      const spread = dissolve * 2.6;
+      x += p.dx * spread;
+      y += p.dy * spread;
+      z += p.dz * spread;
     }
-    const alpha = Math.max(0, (1 - dissolve) * 0.9);
-    ctx.fillStyle = `hsla(${p.hue}, 85%, 65%, ${alpha})`;
-    ctx.fillText(p.ch, p.x, p.y);
+
+    [x, y, z] = rotY(x, y, z, yaw);
+    [x, y, z] = rotX(x, y, z, pitch);
+
+    let [nx, ny, nz] = rotY(p.nx, p.ny, p.nz, yaw);
+    [nx, ny, nz] = rotX(nx, ny, nz, pitch);
+
+    const fov = 3.2;
+    const persp = fov / (fov + z);
+    const sx = roseCenterX + x * scale * persp;
+    const sy = roseCenterY + y * scale * persp;
+
+    const diff = Math.max(0, nx * lx + ny * ly + nz * lz);
+    const rim = Math.pow(Math.max(0, 1 - Math.abs(nz)), 2.2);
+    const light = Math.min(1, 0.22 + diff * 0.65 + rim * 0.35);
+
+    projected.push({ z, sx, sy, persp, light, kind: p.kind, ch: p.ch, layer: p.layer });
+  }
+
+  projected.sort((a, b) => a.z - b.z);
+
+  const alphaGlobal = 1 - dissolve * 0.92;
+  for (const item of projected) {
+    if (alphaGlobal <= 0.02) break;
+    const size = Math.max(8, Math.min(15, 11.5 * item.persp));
+    ctx.font = `600 ${size.toFixed(1)}px ui-monospace, monospace`;
+
+    if (item.kind === 'stem') {
+      const g = Math.round(135 + item.light * 85);
+      ctx.fillStyle = `rgba(62, ${g}, 96, ${(0.85 * alphaGlobal).toFixed(2)})`;
+    } else {
+      const hue = 336 + item.layer * 16 - item.light * 10;
+      const sat = 88;
+      const lum = Math.round(38 + item.light * 36);
+      ctx.fillStyle = `hsla(${hue.toFixed(0)}, ${sat}%, ${lum}%, ${(0.92 * alphaGlobal).toFixed(2)})`;
+    }
+    ctx.fillText(item.ch, item.sx, item.sy);
   }
 
   // Нижнее окно с кодом
-  const boxW = Math.min(innerWidth - 32, 520), boxH = 140;
-  const bx = (innerWidth - boxW) / 2, by = innerHeight - boxH - 24;
-  ctx.fillStyle = '#14151a';
+  const boxW = Math.min(W - 24, 540);
+  const bx = (W - boxW) / 2;
+  const by = H - boxH - 14;
+
+  ctx.fillStyle = '#111217';
   ctx.fillRect(bx, by, boxW, boxH);
-  ctx.fillStyle = '#8b90a0';
-  ctx.fillText('bloom.py — main()', bx + 16, by + 22);
-  codeLines.forEach((line, idx) => {
-    const y = by + 46 + idx * 16 - ((t * 10) % 24);
-    if (y > by + 28 && y < by + boxH - 8) {
-      ctx.fillStyle = idx % 2 ? '#e06c9f' : '#c7ccd8';
-      ctx.fillText(line, bx + 16, y);
+  ctx.strokeStyle = '#252834';
+  ctx.strokeRect(bx, by, boxW, boxH);
+
+  ctx.font = '600 12px ui-monospace, monospace';
+  ctx.fillStyle = '#8f96ab';
+  ctx.fillText('bloom.py — main()', bx + 14, by + 22);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(bx + 8, by + 30, boxW - 16, boxH - 36);
+  ctx.clip();
+
+  const scroll = (elapsed * 14) % 96;
+  codeLines.forEach((line, i) => {
+    const y = by + 48 + i * 16 - scroll;
+    if (y > by + 20 && y < by + boxH + 16) {
+      ctx.fillStyle = i % 2 === 0 ? '#d2d7e6' : '#f078ad';
+      ctx.fillText(line, bx + 14, y);
     }
   });
+  ctx.restore();
 
-  requestAnimationFrame(frame);
+  requestAnimationFrame(render);
 }
-requestAnimationFrame(frame);
+requestAnimationFrame(render);
 </script>
 </body>
 </html>
